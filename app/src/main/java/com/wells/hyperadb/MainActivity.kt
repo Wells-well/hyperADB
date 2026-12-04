@@ -499,38 +499,19 @@ private fun HyperAdbApp() {
                         isTablet = isTablet,
                         rootOk = rootOk,
                         hp = hp,
-                        onExport = { doExport(ctx) { msg -> toast(msg) } },
                         onRecheck = { rootOk = null; rootCheckKey++ }
                     )
 
-                    1 -> if (detail < 0) ExecListPage(
+                    1 -> ExecListPage(
                         isTablet = isTablet,
                         rootOk = rootOk,
                         hp = hp,
-                        onOpen = { detail = it },
-                        onRun = { kind ->
+                        onAuto = {
                             requireRoot {
-                                runFeature(kind, isTablet) { r -> result = r; FeatureState.refresh() }
-                            }
-                        },
-                        onAutoLevels = {
-                            requireRoot {
-                                runAutoLevels(isTablet) { r -> result = r; FeatureState.refresh() }
+                                runAutoAll(isTablet) { r -> result = r; FeatureState.refresh() }
                             }
                         },
                         onCustom = { showCustomLevels = true }
-                    ) else FeatureDetailPage(
-                        kind = detail,
-                        isTablet = isTablet,
-                        rootOk = rootOk,
-                        hp = hp,
-                        onBack = { detail = -1 },
-                        onResult = { r -> result = r },
-                        onRun = { kind ->
-                            requireRoot {
-                                runFeature(kind, isTablet) { r -> result = r; FeatureState.refresh() }
-                            }
-                        }
                     )
 
                     2 -> RestorePage(
@@ -655,14 +636,6 @@ private fun HyperAdbApp() {
                 kind = r.kind,
                 isTablet = isTablet,
                 onClose = { result = null },
-                onRunBlur = {
-                    result = null
-                    requireRoot { runFeature(1, isTablet) { r2 -> result = r2; FeatureState.refresh() } }
-                },
-                onRunSplit = {
-                    result = null
-                    requireRoot { runFeature(0, isTablet) { r2 -> result = r2; FeatureState.refresh() } }
-                },
                 onRestore = {
                     result = null
                     requireRoot { runRestore(isTablet) { r2 -> result = r2; FeatureState.refresh() } }
@@ -727,10 +700,22 @@ private fun runStep(tag: String, cmd: String, kind: Int, isTablet: Boolean, onRe
         Snapshot.capture(isTablet)
         val (code, out) = Shell.su(cmd)
         Logs.add(out.ifEmpty { "(无输出)" })
+        val body = when {
+            code == 0 && out.isBlank() -> "成功，请重启设备生效。"
+            code == 0 -> "成功，请重启设备生效。\n\n" + out
+            code == -2 -> "Root 授权超时：KernelSU / Magisk / APatch 的授权弹窗可能没点允许。\n请先在管理器里授予权限后重试。"
+            else -> buildString {
+                append(out.ifBlank { "(无输出)" })
+                append("\n\n可能原因：\n")
+                append("· 未获得 Root 权限\n")
+                append("· 当前机型 / 系统版本没有这个属性，或属性只读\n")
+                append("建议：重启后重试；仍失败可到「设置 → 日志」查看完整输出。")
+            }
+        }
         Handler(Looper.getMainLooper()).post {
             onResult(
-                if (code == 0) RunResult(true, "$tag：成功", out, kind)
-                else RunResult(false, "$tag：失败（exit $code）", out, kind)
+                if (code == 0) RunResult(true, "$tag：成功", body, kind)
+                else RunResult(false, "$tag：失败（exit $code）", body, kind)
             )
         }
     }.start()
@@ -755,19 +740,36 @@ private fun runSequence(tag: String, steps: List<Step>, kind: Int, isTablet: Boo
         Snapshot.capture(isTablet)
         val log = StringBuilder()
         var ok = true
+        var hasOutput = false
         steps.forEachIndexed { i, step ->
             val (code, out) = Shell.su(step.cmd)
-            val line = "${i + 1}. ${step.title} [exit $code] ${out.ifEmpty { "(无输出)" }}"
+            if (out.isNotBlank()) hasOutput = true
+            val line = if (code == 0) {
+                "${i + 1}. ${step.title}：成功" + if (out.isBlank()) "" else "\n   $out"
+            } else {
+                "${i + 1}. ${step.title}：失败（exit $code）\n   ${out.ifBlank { "(无输出)" }}"
+            }
             Logs.add(line)
             log.append(line).append("\n")
             if (code != 0) ok = false
+        }
+        val body = when {
+            ok && !hasOutput -> "全部步骤执行成功，请重启设备生效。"
+            ok -> "全部步骤执行成功，请重启设备生效。\n\n" + log.toString().trim()
+            else -> buildString {
+                append(log.toString().trim())
+                append("\n\n可能原因：\n")
+                append("· 未获得 Root 权限\n")
+                append("· 当前机型 / 系统版本不支持对应属性\n")
+                append("建议：重启后重试；仍失败可到「设置 → 日志」查看完整输出。")
+            }
         }
         Handler(Looper.getMainLooper()).post {
             onResult(
                 RunResult(
                     ok,
                     if (ok) "$tag：全部成功" else "$tag：存在失败步骤",
-                    log.toString().trim(),
+                    body,
                     kind
                 )
             )
@@ -808,6 +810,21 @@ private fun applyCustomLevels(cpu: String, gpu: String, isTablet: Boolean, onRes
         }
     }
     runStep("自定义等级", cmd, 2, isTablet, onResult)
+}
+
+private fun runAutoAll(isTablet: Boolean, onResult: (RunResult) -> Unit) {
+    val steps = if (isTablet) {
+        splitSteps() + tabletBlurSteps()
+    } else {
+        phoneBlurSteps()
+    }
+    runSequence(
+        if (isTablet) "自动执行（多分屏 + 高级材质）" else "自动执行（高级材质）",
+        steps,
+        1,
+        isTablet,
+        onResult
+    )
 }
 
 private fun runAutoLevels(isTablet: Boolean, onResult: (RunResult) -> Unit) {
@@ -881,7 +898,6 @@ private fun OverviewPage(
     isTablet: Boolean,
     rootOk: Boolean?,
     hp: androidx.compose.ui.unit.Dp,
-    onExport: () -> Unit,
     onRecheck: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -904,20 +920,6 @@ private fun OverviewPage(
                 }
             }
 
-            Card(
-                Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp),
-                showIndication = false
-            ) {
-                Column(Modifier.padding(if (hp < 16.dp) 14.dp else 18.dp)) {
-                    Text(
-                        "日志会记录每条命令与输出，可导出为 txt。",
-                        style = textStyles.footnote2,
-                        color = colorScheme.onSurfaceVariantSummary
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    TextButton("一键导出日志", onClick = onExport)
-                }
-            }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -1016,9 +1018,7 @@ private fun ExecListPage(
     isTablet: Boolean,
     rootOk: Boolean?,
     hp: androidx.compose.ui.unit.Dp,
-    onOpen: (Int) -> Unit,
-    onRun: (Int) -> Unit,
-    onAutoLevels: () -> Unit,
+    onAuto: () -> Unit,
     onCustom: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
@@ -1026,49 +1026,18 @@ private fun ExecListPage(
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             Card(Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp), showIndication = false) {
                 Column {
-                    if (isTablet) {
-                        ArrowPreference(
-                            title = "多分屏",
-                            summary = "最多 6 个窗口 · 设置后重启设备生效",
-                            onClick = { onOpen(0) },
-                            endActions = { TextButton("执行", onClick = { onRun(0) }) }
-                        )
-                    } else {
-                        ArrowPreference(
-                            title = "多分屏（不支持）",
-                            summary = "手机端参数不同，已禁用",
-                            onClick = { },
-                            endActions = { TextButton("执行", onClick = { }) }
-                        )
-                    }
                     ArrowPreference(
-                        title = "高级材质",
-                        summary = if (isTablet) "柔光玻璃 / 背景模糊 · 设置后重启设备生效" else "手机安全参数 · 不写平板专有属性",
-                        onClick = { onOpen(1) },
-                        endActions = { TextButton("执行", onClick = { onRun(1) }) }
+                        title = "自动执行",
+                        summary = if (isTablet) "平板：多分屏 + 高级材质" else "手机：仅高级材质",
+                        onClick = onAuto,
+                        endActions = { TextButton("执行", onClick = onAuto) }
                     )
-                }
-            }
-
-            Card(Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp), showIndication = false) {
-                Column(Modifier.padding(if (hp < 16.dp) 14.dp else 18.dp)) {
-                    Text(
-                        "CPU / GPU 等级",
-                        style = textStyles.body1,
-                        fontWeight = FontWeight.Medium,
-                        color = colorScheme.onBackground
+                    ArrowPreference(
+                        title = "自定义",
+                        summary = "手动输入 CPU / GPU 等级（1 - 6）",
+                        onClick = onCustom,
+                        endActions = { TextButton("设置", onClick = onCustom) }
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "自动执行：按机型套用默认等级；自定义：手动输入 1 - 6。",
-                        style = textStyles.footnote2,
-                        color = colorScheme.onSurfaceVariantSummary
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TextButton("自动执行", onClick = onAutoLevels)
-                        TextButton("自定义", onClick = onCustom)
-                    }
                 }
             }
             if (rootOk != true) {
@@ -1291,8 +1260,6 @@ private fun LogDialog(
     kind: Int,
     isTablet: Boolean,
     onClose: () -> Unit,
-    onRunBlur: () -> Unit,
-    onRunSplit: () -> Unit,
     onRestore: () -> Unit,
     onReboot: () -> Unit
 ) {
@@ -1332,13 +1299,6 @@ private fun LogDialog(
                     if (kind == 3) {
                         TextButton("知道了", onClick = onClose)
                     } else {
-                        if (kind == 0 && !FeatureState.blur) {
-                            TextButton("执行高级材质", onClick = onRunBlur)
-                            Spacer(Modifier.width(10.dp))
-                        } else if (kind == 1 && isTablet && !FeatureState.split) {
-                            TextButton("执行多分屏", onClick = onRunSplit)
-                            Spacer(Modifier.width(10.dp))
-                        }
                         TextButton("恢复", onClick = onRestore)
                         Spacer(Modifier.width(10.dp))
                         TextButton("立即重启", onClick = onReboot)

@@ -13,7 +13,7 @@ android {
         applicationId = "com.wells.hyperadb"
         minSdk = 26
         targetSdk = 35
-        versionCode = 214
+        versionCode = 216
         versionName = "2.0.0"
     }
 
