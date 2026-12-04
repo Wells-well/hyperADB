@@ -23,6 +23,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +39,10 @@ import androidx.compose.foundation.rememberScrollState
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.catalog.components.LiquidBottomTab
 import com.kyant.backdrop.catalog.components.LiquidBottomTabs
+import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
+import top.yukonga.miuix.kmp.utils.pagerGestureOverride
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
 import com.kyant.backdrop.catalog.components.LiquidSideTab
 import com.kyant.backdrop.catalog.components.LiquidSideTabs
 import com.kyant.backdrop.catalog.utils.DampedDragAnimation
@@ -397,6 +410,26 @@ private fun HyperAdbApp() {
 
     var page by remember { mutableStateOf(0) }
     var detail by remember { mutableStateOf(-1) }
+    val pagerState = rememberPagerState(pageCount = { navItems.size })
+    val scope = rememberCoroutineScope()
+
+    fun goTo(index: Int) {
+        page = index
+        detail = -1
+        if (!isTablet) {
+            scope.launch { pagerState.springAnimateToPage(index) }
+        }
+    }
+
+    // 手滑翻页时同步导航选中态：只认已停稳的页，避免动画中途回拉
+    LaunchedEffect(pagerState.settledPage) {
+        if (isTablet) return@LaunchedEffect
+        val settled = pagerState.settledPage
+        if (page != settled) {
+            page = settled
+            if (settled != 1) detail = -1
+        }
+    }
     var result by remember { mutableStateOf<RunResult?>(null) }
     var confirmReboot by remember { mutableStateOf(false) }
     var rootOk by remember { mutableStateOf<Boolean?>(null) }
@@ -435,7 +468,9 @@ private fun HyperAdbApp() {
                     )
                     .layerBackdrop(backdrop)
             ) {
-                when (page) {
+                val pagerContent: @Composable (Int) -> Unit = { pagerPage ->
+                    Box(Modifier.fillMaxSize()) {
+                        when (pagerPage) {
                     0 -> OverviewPage(
                         info = info,
                         isTablet = isTablet,
@@ -496,6 +531,42 @@ private fun HyperAdbApp() {
                             }
                         }
                     )
+                        }
+                    }
+                }
+
+                if (isTablet) {
+                    AnimatedContent(
+                        targetState = page,
+                        transitionSpec = {
+                            if (targetState > initialState) {
+                                (slideInVertically { it } + fadeIn()) togetherWith
+                                    (slideOutVertically { -it / 4 } + fadeOut())
+                            } else {
+                                (slideInVertically { -it } + fadeIn()) togetherWith
+                                    (slideOutVertically { it / 4 } + fadeOut())
+                            }
+                        },
+                        label = "pageVertical"
+                    ) { pagerPage ->
+                        pagerContent(pagerPage)
+                    }
+                } else {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pagerGestureOverride(
+                                pagerState = pagerState,
+                                mode = PagerInterceptionMode.TapToHalt,
+                                enabled = detail < 0
+                            ),
+                        flingBehavior = PagerDefaults.flingBehavior(
+                            state = pagerState,
+                            snapAnimationSpec = PagerNavigationSpringSpec
+                        ),
+                        userScrollEnabled = detail < 0
+                    ) { pagerPage -> pagerContent(pagerPage) }
                 }
             }
             if (isTablet) {
@@ -508,13 +579,13 @@ private fun HyperAdbApp() {
                 ) {
                     LiquidSideTabs(
                         selectedTabIndex = { page },
-                        onTabSelected = { page = it; detail = -1 },
+                        onTabSelected = { goTo(it) },
                         backdrop = backdrop,
                         tabsCount = navItems.size,
                         modifier = Modifier.fillMaxSize()
                     ) {
                         navItems.forEachIndexed { i, item ->
-                            LiquidSideTab({ page = i; detail = -1 }) {
+                            LiquidSideTab({ goTo(i) }) {
                                 NavTabContent(item, i == page)
                             }
                         }
@@ -529,13 +600,13 @@ private fun HyperAdbApp() {
                 ) {
                     LiquidBottomTabs(
                         selectedTabIndex = { page },
-                        onTabSelected = { page = it; detail = -1 },
+                        onTabSelected = { goTo(it) },
                         backdrop = backdrop,
                         tabsCount = navItems.size,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         navItems.forEachIndexed { i, item ->
-                            LiquidBottomTab({ page = i; detail = -1 }) {
+                            LiquidBottomTab({ goTo(i) }) {
                                 NavTabContent(item, i == page)
                             }
                         }
