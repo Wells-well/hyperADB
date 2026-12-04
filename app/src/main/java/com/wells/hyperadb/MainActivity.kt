@@ -28,6 +28,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.catalog.components.LiquidBottomTab
+import com.kyant.backdrop.catalog.components.LiquidBottomTabs
+import com.kyant.backdrop.catalog.components.LiquidSideTab
+import com.kyant.backdrop.catalog.components.LiquidSideTabs
 import com.kyant.backdrop.catalog.utils.DampedDragAnimation
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.unit.IntOffset
@@ -478,13 +482,44 @@ private fun HyperAdbApp() {
                     )
                 }
             }
-            LiquidNav(
-                isTablet = isTablet,
-                backdrop = backdrop,
-                selected = page,
-                onSelect = { page = it; detail = -1 },
-                modifier = Modifier.align(if (isTablet) Alignment.CenterStart else Alignment.BottomCenter)
-            )
+            if (isTablet) {
+                Box(Modifier.align(Alignment.CenterStart).padding(start = 14.dp)) {
+                    LiquidSideTabs(
+                        selectedTabIndex = { page },
+                        onTabSelected = { page = it; detail = -1 },
+                        backdrop = backdrop,
+                        tabsCount = navItems.size,
+                        modifier = Modifier
+                    ) {
+                        navItems.forEachIndexed { i, item ->
+                            LiquidSideTab({ page = i; detail = -1 }) {
+                                NavTabContent(item, i == page)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    LiquidBottomTabs(
+                        selectedTabIndex = { page },
+                        onTabSelected = { page = it; detail = -1 },
+                        backdrop = backdrop,
+                        tabsCount = navItems.size,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        navItems.forEachIndexed { i, item ->
+                            LiquidBottomTab({ page = i; detail = -1 }) {
+                                NavTabContent(item, i == page)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         result?.let { r ->
@@ -1194,164 +1229,12 @@ private fun ConfirmDialog(
     }
 }
 
-/* ---------- 液态玻璃导航（可拖动） ---------- */
+/* ---------- 导航 Tab 内容 ---------- */
 
 @Composable
-private fun LiquidNav(
-    isTablet: Boolean,
-    backdrop: Backdrop,
-    selected: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scope = rememberCoroutineScope()
-    val dark = colorScheme.background.luminance() < 0.5f
-    val count = navItems.size
-    val itemExtent = 56.dp
-    val pad = 8.dp
-
-    val anim = remember(count) {
-        DampedDragAnimation(
-            animationScope = scope,
-            initialValue = selected.toFloat(),
-            valueRange = 0f..(count - 1).toFloat(),
-            visibilityThreshold = 0.001f,
-            initialScale = 1f,
-            pressedScale = 1.06f,
-            onDragStarted = { },
-            onDragStopped = {
-                val target = targetValue.roundToInt().coerceIn(0, count - 1)
-                animateToValue(target.toFloat())
-                onSelect(target)
-            },
-            onDrag = { size, dragAmount ->
-                val extent = (if (isTablet) size.height else size.width).toFloat() / count
-                if (extent > 0f) {
-                    val delta = if (isTablet) dragAmount.y else dragAmount.x
-                    updateValue((targetValue + delta / extent).coerceIn(0f, (count - 1).toFloat()))
-                }
-            }
-        )
-    }
-    LaunchedEffect(selected) {
-        if (anim.targetValue != selected.toFloat()) anim.animateToValue(selected.toFloat())
-    }
-
-    val railW = 88.dp
-    val railH = itemExtent * count + pad * 2
-    val barW = itemExtent * count + pad * 2
-    val barH = 84.dp
-
-    Box(modifier) {
-        Box(
-            Modifier
-                .then(if (isTablet) Modifier.width(railW).height(railH) else Modifier.width(barW).height(barH))
-                .then(anim.modifier)
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { RoundedCornerShape(34.dp) },
-                    effects = {
-                        vibrancy()
-                        blur(16.dp.toPx())
-                        lens(20.dp.toPx(), 20.dp.toPx(), chromaticAberration = true)
-                    },
-                    highlight = { Highlight.Default },
-                    shadow = { Shadow.Default },
-                    onDrawSurface = {
-                        drawRect(if (dark) Color(0xFF1A1A1A).copy(alpha = 0.38f) else Color.White.copy(alpha = 0.38f))
-                    }
-                )
-                .padding(pad)
-        ) {
-            // 选中玻璃滑块（跟随拖动）
-            Box(
-                Modifier
-                    .then(
-                        if (isTablet) Modifier.width(railW - pad * 2).height(itemExtent)
-                        else Modifier.width(itemExtent).height(barH - pad * 2)
-                    )
-                    .offset {
-                        IntOffset(
-                            x = if (isTablet) 0 else (anim.value * itemExtent.toPx()).roundToInt(),
-                            y = if (isTablet) (anim.value * itemExtent.toPx()).roundToInt() else 0
-                        )
-                    }
-                    .drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { RoundedCornerShape(26.dp) },
-                        effects = {
-                            val p = anim.pressProgress
-                            vibrancy()
-                            lens(10.dp.toPx() * p, 14.dp.toPx() * p, chromaticAberration = true)
-                        },
-                        highlight = { Highlight.Default.copy(alpha = 0.5f + anim.pressProgress * 0.5f) },
-                        onDrawSurface = {
-                            drawRect(
-                                if (dark) Color.White.copy(alpha = 0.10f)
-                                else Color.White.copy(alpha = 0.42f)
-                            )
-                        }
-                    )
-            )
-            if (isTablet) {
-                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    navItems.forEachIndexed { i, item ->
-                        NavIconLabel(
-                            item = item,
-                            selected = i == selected,
-                            extent = itemExtent,
-                            onClick = {
-                                onSelect(i)
-                                scope.launch { anim.animateToValue(i.toFloat()) }
-                            }
-                        )
-                    }
-                }
-            } else {
-                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                    navItems.forEachIndexed { i, item ->
-                        NavIconLabel(
-                            item = item,
-                            selected = i == selected,
-                            extent = itemExtent,
-                            onClick = {
-                                onSelect(i)
-                                scope.launch { anim.animateToValue(i.toFloat()) }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NavIconLabel(
-    item: NavItem,
-    selected: Boolean,
-    extent: androidx.compose.ui.unit.Dp,
-    onClick: () -> Unit
-) {
-    Column(
-        Modifier
-            .size(extent)
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            item.icon,
-            null,
-            tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            item.label,
-            style = textStyles.footnote2,
-            color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary
-        )
-    }
+private fun NavTabContent(item: NavItem, selected: Boolean) {
+    val tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary
+    Icon(item.icon, null, tint = tint, modifier = Modifier.size(24.dp))
+    Spacer(Modifier.height(2.dp))
+    Text(item.label, style = textStyles.footnote2, color = tint)
 }
