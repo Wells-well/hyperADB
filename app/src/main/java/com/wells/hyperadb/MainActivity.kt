@@ -433,6 +433,7 @@ private fun HyperAdbApp() {
     var result by remember { mutableStateOf<RunResult?>(null) }
     var confirmReboot by remember { mutableStateOf(false) }
     var rootOk by remember { mutableStateOf<Boolean?>(null) }
+    var showCustomLevels by remember { mutableStateOf(false) }
 
     fun toast(msg: String) {
         Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
@@ -469,7 +470,7 @@ private fun HyperAdbApp() {
                     .layerBackdrop(backdrop)
             ) {
                 val pagerContent: @Composable (Int) -> Unit = { pagerPage ->
-                    Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().background(colorScheme.background)) {
                         when (pagerPage) {
                     0 -> OverviewPage(
                         info = info,
@@ -489,7 +490,13 @@ private fun HyperAdbApp() {
                             requireRoot {
                                 runFeature(kind, isTablet) { r -> result = r; FeatureState.refresh() }
                             }
-                        }
+                        },
+                        onAutoLevels = {
+                            requireRoot {
+                                runAutoLevels(isTablet) { r -> result = r; FeatureState.refresh() }
+                            }
+                        },
+                        onCustom = { showCustomLevels = true }
                     ) else FeatureDetailPage(
                         kind = detail,
                         isTablet = isTablet,
@@ -522,14 +529,7 @@ private fun HyperAdbApp() {
 
                     else -> SettingsPage(
                         hp = hp,
-                        rootOk = rootOk,
-                        isTablet = isTablet,
-                        onExport = { doExport(ctx) { msg -> toast(msg) } },
-                        onApply = { cpu, gpu ->
-                            requireRoot {
-                                applyCustomLevels(cpu, gpu, isTablet) { r -> result = r; FeatureState.refresh() }
-                            }
-                        }
+                        onExport = { doExport(ctx) { msg -> toast(msg) } }
                     )
                         }
                     }
@@ -613,6 +613,18 @@ private fun HyperAdbApp() {
                     }
                 }
             }
+        }
+
+        if (showCustomLevels) {
+            CustomLevelsDialog(
+                onDismiss = { showCustomLevels = false },
+                onApply = { cpu, gpu ->
+                    showCustomLevels = false
+                    requireRoot {
+                        applyCustomLevels(cpu, gpu, isTablet) { r -> result = r; FeatureState.refresh() }
+                    }
+                }
+            )
         }
 
         result?.let { r ->
@@ -763,8 +775,8 @@ private fun applyCustomLevels(cpu: String, gpu: String, isTablet: Boolean, onRes
         onResult(RunResult(false, "参数不完整", "CPU / GPU 等级都要填写", 2))
         return
     }
-    if (cpuV.toIntOrNull() !in 0..10 || gpuV.toIntOrNull() !in 0..10) {
-        onResult(RunResult(false, "参数不合法", "等级只能是 0 - 10 的整数", 2))
+    if (cpuV.toIntOrNull() !in 1..6 || gpuV.toIntOrNull() !in 1..6) {
+        onResult(RunResult(false, "参数不合法", "等级只能是 1 - 6 的整数", 2))
         return
     }
     val cmd = buildString {
@@ -775,6 +787,69 @@ private fun applyCustomLevels(cpu: String, gpu: String, isTablet: Boolean, onRes
         }
     }
     runStep("自定义等级", cmd, 2, onResult)
+}
+
+private fun runAutoLevels(isTablet: Boolean, onResult: (RunResult) -> Unit) {
+    val cmd = if (isTablet) {
+        "setprop persist.sys.computility.cpulevel 6; " +
+            "setprop persist.sys.computility.gpulevel 6; " +
+            "setprop persist.sys.computility.version 2025"
+    } else {
+        "setprop persist.sys.computility.cpulevel 4; " +
+            "setprop persist.sys.computility.gpulevel 4"
+    }
+    runStep("自动执行等级", cmd, 2, onResult)
+}
+
+@Composable
+private fun CustomLevelsDialog(
+    onDismiss: () -> Unit,
+    onApply: (String, String) -> Unit
+) {
+    var cpu by remember { mutableStateOf("") }
+    var gpu by remember { mutableStateOf("") }
+
+    Box(
+        Modifier.fillMaxSize().background(Color(0x99000000)).clickable { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Card(Modifier.width(480.dp)) {
+            Column(Modifier.padding(24.dp)) {
+                Text(
+                    "自定义 CPU / GPU 等级",
+                    style = textStyles.body1,
+                    color = colorScheme.onBackground,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "取值范围 1 - 6（6 = ULTRA_DEVICE），写入前会自动快照。",
+                    style = textStyles.footnote2,
+                    color = colorScheme.onSurfaceVariantSummary
+                )
+                Spacer(Modifier.height(14.dp))
+                TextField(
+                    value = cpu,
+                    onValueChange = { cpu = it.filter { c -> c.isDigit() }.take(1) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "CPU 等级（1-6）"
+                )
+                Spacer(Modifier.height(10.dp))
+                TextField(
+                    value = gpu,
+                    onValueChange = { gpu = it.filter { c -> c.isDigit() }.take(1) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "GPU 等级（1-6）"
+                )
+                Spacer(Modifier.height(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton("取消", onClick = onDismiss)
+                    Spacer(Modifier.width(10.dp))
+                    TextButton("应用", onClick = { onApply(cpu, gpu) })
+                }
+            }
+        }
+    }
 }
 
 /* ---------- 页面：概览 ---------- */
@@ -793,13 +868,14 @@ private fun OverviewPage(
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             StatusCard(rootOk, info, hp, onRecheck)
 
-            FeatureCard(isTablet, hp)
+            FeatureCard(hp)
 
             Card(
                 Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp),
                 showIndication = false
             ) {
                 Column(Modifier.padding(if (hp < 16.dp) 14.dp else 18.dp)) {
+                    InfoRow("设备模式", if (isTablet) "平板模式" else "手机模式")
                     InfoRow("系统版本", info.version)
                     InfoRow("设备名称", info.name)
                     InfoRow("安卓版本", info.sdk)
@@ -891,18 +967,12 @@ private fun StatusCard(rootOk: Boolean?, info: DeviceInfo, hp: androidx.compose.
 }
 
 @Composable
-private fun FeatureCard(isTablet: Boolean, hp: androidx.compose.ui.unit.Dp) {
+private fun FeatureCard(hp: androidx.compose.ui.unit.Dp) {
     Card(
         Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp),
         showIndication = false
     ) {
         Column(Modifier.padding(if (hp < 16.dp) 14.dp else 18.dp)) {
-            if (isTablet) {
-                InfoRow("多分屏", if (FeatureState.split) "已启用" else "未启用")
-            } else {
-                InfoRow("多分屏", "手机不支持")
-            }
-            InfoRow("高级材质", if (FeatureState.blur) "已启用" else "未启用")
             InfoRow("CPU 等级", FeatureState.cpu ?: "未设置")
             InfoRow("GPU 等级", FeatureState.gpu ?: "未设置")
         }
@@ -926,21 +996,13 @@ private fun ExecListPage(
     rootOk: Boolean?,
     hp: androidx.compose.ui.unit.Dp,
     onOpen: (Int) -> Unit,
-    onRun: (Int) -> Unit
+    onRun: (Int) -> Unit,
+    onAutoLevels: () -> Unit,
+    onCustom: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
         PageBar("执行")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Text(
-                if (isTablet) {
-                    "右侧按钮直接执行；点整行查看步骤。手机端会隐藏多分屏。"
-                } else {
-                    "右侧按钮直接执行；点整行查看步骤。当前为手机模式：多分屏已隐藏，高级材质走手机安全参数。"
-                },
-                style = textStyles.footnote1,
-                color = colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(start = hp, end = hp, bottom = 6.dp)
-            )
             Card(Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp), showIndication = false) {
                 Column {
                     if (isTablet) {
@@ -964,6 +1026,28 @@ private fun ExecListPage(
                         onClick = { onOpen(1) },
                         endActions = { TextButton("执行", onClick = { onRun(1) }) }
                     )
+                }
+            }
+
+            Card(Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp), showIndication = false) {
+                Column(Modifier.padding(if (hp < 16.dp) 14.dp else 18.dp)) {
+                    Text(
+                        "CPU / GPU 等级",
+                        style = textStyles.body1,
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.onBackground
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "自动执行：按机型套用默认等级；自定义：手动输入 1 - 6。",
+                        style = textStyles.footnote2,
+                        color = colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton("自动执行", onClick = onAutoLevels)
+                        TextButton("自定义", onClick = onCustom)
+                    }
                 }
             }
             if (rootOk != true) {
@@ -1122,48 +1206,11 @@ private fun LogPage(hp: androidx.compose.ui.unit.Dp, onExport: () -> Unit) {
 @Composable
 private fun SettingsPage(
     hp: androidx.compose.ui.unit.Dp,
-    rootOk: Boolean?,
-    isTablet: Boolean,
-    onExport: () -> Unit,
-    onApply: (String, String) -> Unit
+    onExport: () -> Unit
 ) {
-    var cpu by remember { mutableStateOf("") }
-    var gpu by remember { mutableStateOf("") }
-
     Column(Modifier.fillMaxSize()) {
         PageBar("设置")
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-            Card(Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp), showIndication = false) {
-                Column(Modifier.padding(if (hp < 16.dp) 14.dp else 18.dp)) {
-                    Text("自定义 CPU / GPU 等级", style = textStyles.body1, fontWeight = FontWeight.Medium, color = colorScheme.onBackground)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "允许输入 0 - 10，强制覆盖多分屏/高级材质写入的等级。写入前同样会自动快照。",
-                        style = textStyles.footnote2,
-                        color = colorScheme.onSurfaceVariantSummary
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    TextField(
-                        value = cpu,
-                        onValueChange = { cpu = it.filter { c -> c.isDigit() }.take(2) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = "CPU 等级（0-10）"
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    TextField(
-                        value = gpu,
-                        onValueChange = { gpu = it.filter { c -> c.isDigit() }.take(2) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = "GPU 等级（0-10）"
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    TextButton("应用等级", onClick = { onApply(cpu, gpu) })
-                    if (rootOk != true) {
-                        Spacer(Modifier.height(10.dp))
-                        Text("当前无 Root 权限", style = textStyles.footnote2, color = Color(0xFFE05A5A))
-                    }
-                }
-            }
             Card(Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp), showIndication = false) {
                 Column(Modifier.padding(if (hp < 16.dp) 14.dp else 18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1190,17 +1237,6 @@ private fun SettingsPage(
                     }
                 }
             }
-            Card(Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp), showIndication = false) {
-                Column(Modifier.padding(if (hp < 16.dp) 14.dp else 18.dp)) {
-                    Text("设备模式", style = textStyles.body1, fontWeight = FontWeight.Medium, color = colorScheme.onBackground)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        if (isTablet) "平板模式：多分屏 + 平板参数可用" else "手机模式：隐藏多分屏，高级材质使用手机安全参数",
-                        style = textStyles.footnote2,
-                        color = colorScheme.onSurfaceVariantSummary
-                    )
-                }
-            }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -1210,19 +1246,22 @@ private fun SettingsPage(
 
 @Composable
 private fun PageBar(title: String, onBack: (() -> Unit)? = null) {
-    TopAppBar(
-        title = title,
-        navigationIcon = {
-            if (onBack != null) {
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("←", style = textStyles.title2, color = colorScheme.onBackground)
+    Column {
+        TopAppBar(
+            title = title,
+            navigationIcon = {
+                if (onBack != null) {
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("←", style = textStyles.title2, color = colorScheme.onBackground)
+                    }
                 }
             }
-        }
-    )
+        )
+        Spacer(Modifier.height(8.dp))
+    }
 }
 
 @Composable
