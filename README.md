@@ -1,4 +1,4 @@
-# hyperADB
+﻿# hyperADB
 
 给小米澎湃OS（HyperOS）手机 / 平板用的系统属性配置工具，界面基于 **Miuix**（Jetpack Compose），视觉参考 KernelSU / LSPosed。
 
@@ -13,6 +13,7 @@
 - **执行日志**：每条命令与输出都会记录，可一键导出到 `Download/hyperadb-log-*.txt`
 - **自定义等级**：设置页可手动输入 0-10 覆盖 CPU / GPU 等级
 - **响应式布局**：手机小屏自动收紧边距，卡片不再被裁切
+- **液态玻璃导航**（[Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)）：平板左侧竖排玻璃栏，手机底部 iOS 风格玻璃栏，支持模糊 / 折射 / 高光
 
 ## 适用环境
 
@@ -26,6 +27,7 @@
 
 - JDK 21
 - Gradle 9.9.2
+- Android SDK Platform **37.2**（minor SDK，AGP 9 需 `compileSdkMinor = 2`）
 - Android SDK Platform 37 + Build-Tools 36
 
 ```bash
@@ -33,7 +35,7 @@
 # 产物：app/build/outputs/apk/debug/app-debug.apk
 ```
 
-依赖：Miuix `top.yukonga.miuix.kmp:miuix-ui-android:0.9.4`，Compose BOM。
+依赖：Miuix `top.yukonga.miuix.kmp:miuix-ui-android:0.9.4`，Compose BOM 2026.12.00，`io.github.kyant0:backdrop:2.0.2`，`io.github.kyant0:shapes:1.2.1`。
 
 ## 使用
 

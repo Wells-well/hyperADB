@@ -26,6 +26,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.InnerShadow
+import com.kyant.backdrop.shadow.Shadow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -388,25 +398,18 @@ private fun HyperAdbApp() {
         val compact = maxWidth < 600.dp
         val hp = if (compact) 12.dp else 20.dp
 
-        Row(Modifier.fillMaxSize().background(colorScheme.background)) {
-            val railState = rememberNavigationRailState(NavigationRailValue.Expanded)
-            NavigationRail(
-                state = railState,
-                color = colorScheme.surface,
-                expandContentDescription = "展开",
-                collapseContentDescription = "收起",
-            ) {
-                navItems.forEachIndexed { i, item ->
-                    NavigationRailItem(
-                        selected = i == page,
-                        onClick = { page = i; detail = -1 },
-                        icon = item.icon,
-                        label = item.label
-                    )
-                }
-            }
+        val backdrop = rememberLayerBackdrop()
 
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+        Box(Modifier.fillMaxSize().background(colorScheme.background)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (isTablet) 96.dp else 0.dp,
+                        bottom = if (isTablet) 0.dp else 104.dp
+                    )
+                    .layerBackdrop(backdrop)
+            ) {
                 when (page) {
                     0 -> OverviewPage(
                         info = info,
@@ -470,6 +473,21 @@ private fun HyperAdbApp() {
                         }
                     )
                 }
+            }
+            if (isTablet) {
+                GlassRail(
+                    backdrop = backdrop,
+                    page = page,
+                    onSelect = { page = it; detail = -1 },
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+            } else {
+                GlassBottomBar(
+                    backdrop = backdrop,
+                    page = page,
+                    onSelect = { page = it; detail = -1 },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
         }
 
@@ -1148,6 +1166,116 @@ private fun ConfirmDialog(
                     Spacer(Modifier.width(10.dp))
                     TextButton(confirmText, onClick = onConfirm)
                 }
+            }
+        }
+    }
+}
+
+/* ---------- 液态玻璃导航 ---------- */
+
+private fun Modifier.glassSurface(backdrop: Backdrop, radius: androidx.compose.ui.unit.Dp, dark: Boolean): Modifier =
+    this.drawBackdrop(
+        backdrop = backdrop,
+        shape = { RoundedCornerShape(radius) },
+        effects = {
+            vibrancy()
+            blur(16.dp.toPx())
+            lens(18.dp.toPx(), 18.dp.toPx(), chromaticAberration = true)
+        },
+        highlight = { Highlight.Default },
+        shadow = { Shadow.Default },
+        innerShadow = { InnerShadow(radius = 6.dp, alpha = 0.6f) },
+        onDrawSurface = {
+            drawRect(
+                if (dark) Color(0xFF1A1A1A).copy(alpha = 0.38f)
+                else Color.White.copy(alpha = 0.38f)
+            )
+        }
+    )
+
+@Composable
+private fun GlassRail(
+    backdrop: Backdrop,
+    page: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dark = colorScheme.background.luminance() < 0.5f
+    Column(
+        modifier
+            .padding(vertical = 24.dp, horizontal = 14.dp)
+            .width(72.dp)
+            .glassSurface(backdrop, 34.dp, dark)
+            .padding(vertical = 14.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        navItems.forEachIndexed { i, item ->
+            val selected = i == page
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onSelect(i) }
+                    .padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    item.icon,
+                    null,
+                    tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    item.label,
+                    style = textStyles.footnote2,
+                    color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassBottomBar(
+    backdrop: Backdrop,
+    page: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val dark = colorScheme.background.luminance() < 0.5f
+    Row(
+        modifier
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .fillMaxWidth()
+            .glassSurface(backdrop, 34.dp, dark)
+            .padding(vertical = 8.dp, horizontal = 10.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        navItems.forEachIndexed { i, item ->
+            val selected = i == page
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { onSelect(i) }
+                    .padding(vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    item.icon,
+                    null,
+                    tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    item.label,
+                    style = textStyles.footnote2,
+                    color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary
+                )
             }
         }
     }
