@@ -32,7 +32,6 @@ import com.kyant.backdrop.catalog.components.LiquidBottomTab
 import com.kyant.backdrop.catalog.components.LiquidBottomTabs
 import com.kyant.backdrop.catalog.components.LiquidSideTab
 import com.kyant.backdrop.catalog.components.LiquidSideTabs
-import com.kyant.backdrop.catalog.components.LocalLiquidSideTabBackdrop
 import com.kyant.backdrop.catalog.utils.DampedDragAnimation
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.unit.IntOffset
@@ -1240,44 +1239,8 @@ private fun ConfirmDialog(
 
 @Composable
 private fun NavTabContent(item: NavItem, selected: Boolean) {
-    val bd = LocalLiquidSideTabBackdrop.current
     val tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary
-    val showGlass = bd != null && selected
-    val dark = colorScheme.background.luminance() < 0.5f
-
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .then(
-                if (showGlass) {
-                    Modifier
-                        .padding(horizontal = 2.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .drawBackdrop(
-                            backdrop = bd!!,
-                            shape = { RoundedCornerShape(18.dp) },
-                            effects = {
-                                vibrancy()
-                                blur(6.dp.toPx())
-                                lens(10.dp.toPx(), 10.dp.toPx())
-                            },
-                            highlight = { Highlight.Default.copy(alpha = 0.55f) },
-                            onDrawSurface = {
-                                drawRect(
-                                    if (dark) Color.White.copy(alpha = 0.10f)
-                                    else Color.Black.copy(alpha = 0.06f)
-                                )
-                            }
-                        )
-                        .padding(vertical = 6.dp)
-                } else {
-                    Modifier.padding(vertical = 6.dp)
-                }
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Icon(item.icon, null, tint = tint, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.height(2.dp))
-        Text(item.label, style = textStyles.footnote2, color = tint)
-    }
+    Icon(item.icon, null, tint = tint, modifier = Modifier.size(24.dp))
+    Spacer(Modifier.height(2.dp))
+    Text(item.label, style = textStyles.footnote2, color = tint)
 }
