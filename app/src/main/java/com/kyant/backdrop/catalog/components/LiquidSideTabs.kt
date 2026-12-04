@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -56,6 +57,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sign
 
 @Composable
@@ -231,17 +233,20 @@ fun LiquidSideTabs(
 
         Box(
             Modifier
-                .padding(vertical = 4f.dp)
                 .graphicsLayer {
-                    translationY = dampedDragAnimation.value * tabHeight + panelOffset
+                    translationX = 4f.dp.toPx()
+                    translationY =
+                        (panelOffset + 4f.dp.toPx() + dampedDragAnimation.value * tabHeight +
+                            (tabHeight - 42f.dp.toPx()) / 2f).roundToInt().toFloat()
                 }
                 .then(interactiveHighlight.gestureModifier)
                 .then(dampedDragAnimation.modifier)
                 .drawBackdrop(
                     backdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop),
-                    shape = { Capsule() },
+                    shape = { RoundedCornerShape(16.dp) },
                     effects = {
                         val progress = dampedDragAnimation.pressProgress
+                        vibrancy()
                         lens(
                             10f.dp.toPx() * progress,
                             14f.dp.toPx() * progress,
@@ -250,7 +255,7 @@ fun LiquidSideTabs(
                     },
                     highlight = {
                         val progress = dampedDragAnimation.pressProgress
-                        Highlight.Default.copy(alpha = progress)
+                        Highlight.Default.copy(alpha = 0.4f + progress * 0.6f)
                     },
                     shadow = {
                         val progress = dampedDragAnimation.pressProgress
@@ -258,10 +263,7 @@ fun LiquidSideTabs(
                     },
                     innerShadow = {
                         val progress = dampedDragAnimation.pressProgress
-                        InnerShadow(
-                            radius = 8f.dp * progress,
-                            alpha = progress
-                        )
+                        InnerShadow(radius = 8f.dp * progress, alpha = progress)
                     },
                     layerBlock = {
                         scaleX = dampedDragAnimation.scaleX
@@ -280,8 +282,9 @@ fun LiquidSideTabs(
                         drawRect(Color.Black.copy(alpha = 0.03f * progress))
                     }
                 )
-                .width(56f.dp)
-                .fillMaxHeight(1f / tabsCount)
+                .width(48f.dp)
+                .height(42f.dp)
         )
+
     }
 }
