@@ -483,13 +483,19 @@ private fun HyperAdbApp() {
                 }
             }
             if (isTablet) {
-                Box(Modifier.align(Alignment.CenterStart).padding(start = 14.dp)) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 10.dp)
+                        .width(64.dp)
+                        .height(228.dp)
+                ) {
                     LiquidSideTabs(
                         selectedTabIndex = { page },
                         onTabSelected = { page = it; detail = -1 },
                         backdrop = backdrop,
                         tabsCount = navItems.size,
-                        modifier = Modifier
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         navItems.forEachIndexed { i, item ->
                             LiquidSideTab({ page = i; detail = -1 }) {

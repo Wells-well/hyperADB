@@ -220,9 +220,9 @@ fun LiquidSideTabs(
                         onDrawSurface = { drawRect(containerColor) }
                     )
                     .then(interactiveHighlight.modifier)
-                    .height(56f.dp)
-                    .fillMaxWidth()
-                    .padding(horizontal = 4f.dp)
+                    .width(56f.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 4f.dp)
                     .graphicsLayer(colorFilter = ColorFilter.tint(accentColor)),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 content = content
@@ -233,9 +233,7 @@ fun LiquidSideTabs(
             Modifier
                 .padding(vertical = 4f.dp)
                 .graphicsLayer {
-                    translationY =
-                        if (true) dampedDragAnimation.value * tabHeight + panelOffset
-                        else size.width - (dampedDragAnimation.value + 1f) * tabHeight + panelOffset
+                    translationY = dampedDragAnimation.value * tabHeight + panelOffset
                 }
                 .then(interactiveHighlight.gestureModifier)
                 .then(dampedDragAnimation.modifier)
@@ -282,8 +280,8 @@ fun LiquidSideTabs(
                         drawRect(Color.Black.copy(alpha = 0.03f * progress))
                     }
                 )
-                .height(56f.dp)
-                .fillMaxWidth(1f / tabsCount)
+                .width(56f.dp)
+                .fillMaxHeight(1f / tabsCount)
         )
     }
 }
