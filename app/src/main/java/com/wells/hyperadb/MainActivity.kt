@@ -240,9 +240,11 @@ private object Snapshot {
         "persist.sys.computilityV2.version"
     )
 
-    // 手机：只碰模糊开关，不写平板/性能等级参数，避免污染其他功能
+    // 手机：只碰模糊开关 + CPU/GPU 等级（执行页的自动/自定义会写这两项），不碰多分屏和平板 V2 参数
     val phoneProps = listOf(
-        "persist.sys.background_blur_supported"
+        "persist.sys.background_blur_supported",
+        "persist.sys.computility.cpulevel",
+        "persist.sys.computility.gpulevel"
     )
 
     fun propsFor(isTablet: Boolean): List<String> = if (isTablet) tabletProps else phoneProps
@@ -254,6 +256,27 @@ private object Snapshot {
     fun hasSnapshot(): Boolean = prefs.getString(KEY, null)?.isNotBlank() == true
 
     fun raw(): String? = prefs.getString(KEY, null)
+
+    /** 同步合并快照：只补充尚未记录的键，保持首次原始值 */
+    fun capture(isTablet: Boolean) {
+        val existing = (prefs.getString(KEY, null) ?: "").lines()
+            .filter { it.contains("=") }
+            .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
+            .toMutableMap()
+        var changed = false
+        propsFor(isTablet).forEach { key ->
+            if (!existing.containsKey(key)) {
+                val v = Shell.prop(key)
+                existing[key] = if (v.isEmpty()) EMPTY else v
+                changed = true
+            }
+        }
+        if (changed) {
+            val sb = StringBuilder()
+            existing.forEach { (k, v) -> sb.append(k).append("=").append(v).append("\n") }
+            prefs.edit().putString(KEY, sb.toString()).apply()
+        }
+    }
 
     fun take(isTablet: Boolean, onDone: (Boolean) -> Unit) {
         Thread {
@@ -274,11 +297,7 @@ private object Snapshot {
             val cmds = StringBuilder()
             if (blob.isNullOrBlank()) {
                 allowed.forEach {
-                    if (it == "persist.sys.background_blur_supported") {
-                        cmds.append("setprop ").append(it).append(" \"\"\n")
-                    } else {
-                        cmds.append("setprop ").append(it).append(" 0\n")
-                    }
+                    cmds.append("setprop ").append(it).append(" \"\"\n")
                 }
             } else {
                 blob.lines().filter { it.contains("=") }.forEach { line ->
@@ -287,7 +306,7 @@ private object Snapshot {
                     if (key.isEmpty()) return@forEach
                     if (!allowed.contains(key)) return@forEach
                     if (value == EMPTY) {
-                        cmds.append("setprop ").append(key).append(" 0\n")
+                        cmds.append("setprop ").append(key).append(" \"\"\n")
                     } else {
                         cmds.append("setprop ").append(key).append(" \"").append(value).append("\"\n")
                     }
@@ -434,6 +453,7 @@ private fun HyperAdbApp() {
     var confirmReboot by remember { mutableStateOf(false) }
     var rootOk by remember { mutableStateOf<Boolean?>(null) }
     var showCustomLevels by remember { mutableStateOf(false) }
+    var rootCheckKey by remember { mutableStateOf(0) }
 
     fun toast(msg: String) {
         Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
@@ -443,9 +463,11 @@ private fun HyperAdbApp() {
         if (rootOk == true) action() else toast("无 Root 权限，请先在 Root 管理器中授权")
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(rootCheckKey) {
         FeatureState.refresh()
-        while (true) {
+        var attempts = 0
+        while (attempts < 20) {
+            attempts++
             val ok = Shell.isRoot()
             rootOk = ok
             if (ok) break
@@ -478,7 +500,7 @@ private fun HyperAdbApp() {
                         rootOk = rootOk,
                         hp = hp,
                         onExport = { doExport(ctx) { msg -> toast(msg) } },
-                        onRecheck = { rootOk = null }
+                        onRecheck = { rootOk = null; rootCheckKey++ }
                     )
 
                     1 -> if (detail < 0) ExecListPage(
@@ -686,7 +708,7 @@ private fun doExport(ctx: Context, toast: (String) -> Unit) {
 
 /* ---------- 执行逻辑 ---------- */
 
-private fun runStep(tag: String, cmd: String, kind: Int, onResult: (RunResult) -> Unit) {
+private fun runStep(tag: String, cmd: String, kind: Int, isTablet: Boolean, onResult: (RunResult) -> Unit) {
     Logs.add("$tag → $cmd")
     Thread {
         if (!Shell.isRoot()) {
@@ -702,6 +724,7 @@ private fun runStep(tag: String, cmd: String, kind: Int, onResult: (RunResult) -
             }
             return@Thread
         }
+        Snapshot.capture(isTablet)
         val (code, out) = Shell.su(cmd)
         Logs.add(out.ifEmpty { "(无输出)" })
         Handler(Looper.getMainLooper()).post {
@@ -729,9 +752,7 @@ private fun runSequence(tag: String, steps: List<Step>, kind: Int, isTablet: Boo
             return@Thread
         }
         // 执行前快照（只保留首次原始快照，避免覆盖已改后的值）
-        if (!Snapshot.hasSnapshot()) {
-            Snapshot.take(isTablet) { }
-        }
+        Snapshot.capture(isTablet)
         val log = StringBuilder()
         var ok = true
         steps.forEachIndexed { i, step ->
@@ -786,7 +807,7 @@ private fun applyCustomLevels(cpu: String, gpu: String, isTablet: Boolean, onRes
             append("; setprop persist.sys.computility.version 2025")
         }
     }
-    runStep("自定义等级", cmd, 2, onResult)
+    runStep("自定义等级", cmd, 2, isTablet, onResult)
 }
 
 private fun runAutoLevels(isTablet: Boolean, onResult: (RunResult) -> Unit) {
@@ -798,7 +819,7 @@ private fun runAutoLevels(isTablet: Boolean, onResult: (RunResult) -> Unit) {
         "setprop persist.sys.computility.cpulevel 4; " +
             "setprop persist.sys.computility.gpulevel 4"
     }
-    runStep("自动执行等级", cmd, 2, onResult)
+    runStep("自动执行等级", cmd, 2, isTablet, onResult)
 }
 
 @Composable
@@ -1086,9 +1107,9 @@ private fun FeatureDetailPage(
                             ArrowPreference(
                                 title = "${i + 1}. ${step.title}",
                                 summary = null,
-                                onClick = { runStep("第 ${i + 1} 步", step.cmd, kind, onResult) },
+                                onClick = { runStep("第 ${i + 1} 步", step.cmd, kind, isTablet, onResult) },
                                 endActions = {
-                                    TextButton("执行", onClick = { runStep("第 ${i + 1} 步", step.cmd, kind, onResult) })
+                                    TextButton("执行", onClick = { runStep("第 ${i + 1} 步", step.cmd, kind, isTablet, onResult) })
                                 }
                             )
                         }
