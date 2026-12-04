@@ -22,11 +22,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.catalog.utils.DampedDragAnimation
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
@@ -65,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.FloatingActionButton
@@ -360,7 +366,6 @@ private val navItems = listOf(
     NavItem("概览", Icons.Filled.Home),
     NavItem("执行", Icons.Filled.PlayArrow),
     NavItem("恢复", Icons.Filled.Refresh),
-    NavItem("日志", Icons.Filled.List),
     NavItem("设置", Icons.Filled.Settings)
 )
 
@@ -460,12 +465,11 @@ private fun HyperAdbApp() {
                         }
                     )
 
-                    3 -> LogPage(hp = hp, onExport = { doExport(ctx) { msg -> toast(msg) } })
-
                     else -> SettingsPage(
                         hp = hp,
                         rootOk = rootOk,
                         isTablet = isTablet,
+                        onExport = { doExport(ctx) { msg -> toast(msg) } },
                         onApply = { cpu, gpu ->
                             requireRoot {
                                 applyCustomLevels(cpu, gpu, isTablet) { r -> result = r; FeatureState.refresh() }
@@ -474,21 +478,13 @@ private fun HyperAdbApp() {
                     )
                 }
             }
-            if (isTablet) {
-                GlassRail(
-                    backdrop = backdrop,
-                    page = page,
-                    onSelect = { page = it; detail = -1 },
-                    modifier = Modifier.align(Alignment.CenterStart)
-                )
-            } else {
-                GlassBottomBar(
-                    backdrop = backdrop,
-                    page = page,
-                    onSelect = { page = it; detail = -1 },
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                )
-            }
+            LiquidNav(
+                isTablet = isTablet,
+                backdrop = backdrop,
+                selected = page,
+                onSelect = { page = it; detail = -1 },
+                modifier = Modifier.align(if (isTablet) Alignment.CenterStart else Alignment.BottomCenter)
+            )
         }
 
         result?.let { r ->
@@ -1005,6 +1001,7 @@ private fun SettingsPage(
     hp: androidx.compose.ui.unit.Dp,
     rootOk: Boolean?,
     isTablet: Boolean,
+    onExport: () -> Unit,
     onApply: (String, String) -> Unit
 ) {
     var cpu by remember { mutableStateOf("") }
@@ -1041,6 +1038,32 @@ private fun SettingsPage(
                     if (rootOk != true) {
                         Spacer(Modifier.height(10.dp))
                         Text("当前无 Root 权限", style = textStyles.footnote2, color = Color(0xFFE05A5A))
+                    }
+                }
+            }
+            Card(Modifier.fillMaxWidth().padding(horizontal = hp, vertical = 6.dp), showIndication = false) {
+                Column(Modifier.padding(if (hp < 16.dp) 14.dp else 18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("日志", style = textStyles.body1, fontWeight = FontWeight.Medium, color = colorScheme.onBackground)
+                        Spacer(Modifier.weight(1f))
+                        TextButton("清空", onClick = { Logs.clear() })
+                        Spacer(Modifier.width(6.dp))
+                        TextButton("导出", onClick = onExport)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (Logs.lines.isEmpty()) {
+                        Text("暂无日志", style = textStyles.footnote2, color = colorScheme.onSurfaceVariantSummary)
+                    } else {
+                        Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
+                            Logs.lines.takeLast(120).forEach { line ->
+                                Text(
+                                    line,
+                                    style = textStyles.footnote2,
+                                    color = colorScheme.onBackground,
+                                    modifier = Modifier.padding(vertical = 1.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1171,112 +1194,164 @@ private fun ConfirmDialog(
     }
 }
 
-/* ---------- 液态玻璃导航 ---------- */
-
-private fun Modifier.glassSurface(backdrop: Backdrop, radius: androidx.compose.ui.unit.Dp, dark: Boolean): Modifier =
-    this.drawBackdrop(
-        backdrop = backdrop,
-        shape = { RoundedCornerShape(radius) },
-        effects = {
-            vibrancy()
-            blur(16.dp.toPx())
-            lens(18.dp.toPx(), 18.dp.toPx(), chromaticAberration = true)
-        },
-        highlight = { Highlight.Default },
-        shadow = { Shadow.Default },
-        innerShadow = { InnerShadow(radius = 6.dp, alpha = 0.6f) },
-        onDrawSurface = {
-            drawRect(
-                if (dark) Color(0xFF1A1A1A).copy(alpha = 0.38f)
-                else Color.White.copy(alpha = 0.38f)
-            )
-        }
-    )
+/* ---------- 液态玻璃导航（可拖动） ---------- */
 
 @Composable
-private fun GlassRail(
+private fun LiquidNav(
+    isTablet: Boolean,
     backdrop: Backdrop,
-    page: Int,
+    selected: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
     val dark = colorScheme.background.luminance() < 0.5f
-    Column(
-        modifier
-            .padding(vertical = 24.dp, horizontal = 14.dp)
-            .width(72.dp)
-            .glassSurface(backdrop, 34.dp, dark)
-            .padding(vertical = 14.dp, horizontal = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        navItems.forEachIndexed { i, item ->
-            val selected = i == page
-            Column(
+    val count = navItems.size
+    val itemExtent = 56.dp
+    val pad = 8.dp
+
+    val anim = remember(count) {
+        DampedDragAnimation(
+            animationScope = scope,
+            initialValue = selected.toFloat(),
+            valueRange = 0f..(count - 1).toFloat(),
+            visibilityThreshold = 0.001f,
+            initialScale = 1f,
+            pressedScale = 1.06f,
+            onDragStarted = { },
+            onDragStopped = {
+                val target = targetValue.roundToInt().coerceIn(0, count - 1)
+                animateToValue(target.toFloat())
+                onSelect(target)
+            },
+            onDrag = { size, dragAmount ->
+                val extent = (if (isTablet) size.height else size.width).toFloat() / count
+                if (extent > 0f) {
+                    val delta = if (isTablet) dragAmount.y else dragAmount.x
+                    updateValue((targetValue + delta / extent).coerceIn(0f, (count - 1).toFloat()))
+                }
+            }
+        )
+    }
+    LaunchedEffect(selected) {
+        if (anim.targetValue != selected.toFloat()) anim.animateToValue(selected.toFloat())
+    }
+
+    val railW = 88.dp
+    val railH = itemExtent * count + pad * 2
+    val barW = itemExtent * count + pad * 2
+    val barH = 84.dp
+
+    Box(modifier) {
+        Box(
+            Modifier
+                .then(if (isTablet) Modifier.width(railW).height(railH) else Modifier.width(barW).height(barH))
+                .then(anim.modifier)
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { RoundedCornerShape(34.dp) },
+                    effects = {
+                        vibrancy()
+                        blur(16.dp.toPx())
+                        lens(20.dp.toPx(), 20.dp.toPx(), chromaticAberration = true)
+                    },
+                    highlight = { Highlight.Default },
+                    shadow = { Shadow.Default },
+                    onDrawSurface = {
+                        drawRect(if (dark) Color(0xFF1A1A1A).copy(alpha = 0.38f) else Color.White.copy(alpha = 0.38f))
+                    }
+                )
+                .padding(pad)
+        ) {
+            // 选中玻璃滑块（跟随拖动）
+            Box(
                 Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { onSelect(i) }
-                    .padding(vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    item.icon,
-                    null,
-                    tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    item.label,
-                    style = textStyles.footnote2,
-                    color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary
-                )
+                    .then(
+                        if (isTablet) Modifier.width(railW - pad * 2).height(itemExtent)
+                        else Modifier.width(itemExtent).height(barH - pad * 2)
+                    )
+                    .offset {
+                        IntOffset(
+                            x = if (isTablet) 0 else (anim.value * itemExtent.toPx()).roundToInt(),
+                            y = if (isTablet) (anim.value * itemExtent.toPx()).roundToInt() else 0
+                        )
+                    }
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { RoundedCornerShape(26.dp) },
+                        effects = {
+                            val p = anim.pressProgress
+                            vibrancy()
+                            lens(10.dp.toPx() * p, 14.dp.toPx() * p, chromaticAberration = true)
+                        },
+                        highlight = { Highlight.Default.copy(alpha = 0.5f + anim.pressProgress * 0.5f) },
+                        onDrawSurface = {
+                            drawRect(
+                                if (dark) Color.White.copy(alpha = 0.10f)
+                                else Color.White.copy(alpha = 0.42f)
+                            )
+                        }
+                    )
+            )
+            if (isTablet) {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    navItems.forEachIndexed { i, item ->
+                        NavIconLabel(
+                            item = item,
+                            selected = i == selected,
+                            extent = itemExtent,
+                            onClick = {
+                                onSelect(i)
+                                scope.launch { anim.animateToValue(i.toFloat()) }
+                            }
+                        )
+                    }
+                }
+            } else {
+                Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    navItems.forEachIndexed { i, item ->
+                        NavIconLabel(
+                            item = item,
+                            selected = i == selected,
+                            extent = itemExtent,
+                            onClick = {
+                                onSelect(i)
+                                scope.launch { anim.animateToValue(i.toFloat()) }
+                            }
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun GlassBottomBar(
-    backdrop: Backdrop,
-    page: Int,
-    onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+private fun NavIconLabel(
+    item: NavItem,
+    selected: Boolean,
+    extent: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit
 ) {
-    val dark = colorScheme.background.luminance() < 0.5f
-    Row(
-        modifier
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .fillMaxWidth()
-            .glassSurface(backdrop, 34.dp, dark)
-            .padding(vertical = 8.dp, horizontal = 10.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
+    Column(
+        Modifier
+            .size(extent)
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        navItems.forEachIndexed { i, item ->
-            val selected = i == page
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(20.dp))
-                    .clickable { onSelect(i) }
-                    .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(
-                    item.icon,
-                    null,
-                    tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    item.label,
-                    style = textStyles.footnote2,
-                    color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary
-                )
-            }
-        }
+        Icon(
+            item.icon,
+            null,
+            tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            item.label,
+            style = textStyles.footnote2,
+            color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariantSummary
+        )
     }
 }
