@@ -212,7 +212,8 @@ private object Snapshot {
     private lateinit var prefs: SharedPreferences
     private val handler = Handler(Looper.getMainLooper())
 
-    val props = listOf(
+    // 平板：完整属性组
+    val tabletProps = listOf(
         "persist.sys.multiple.split.max_stages",
         "persist.sys.multiple.split.algorithm",
         "persist.sys.background_blur_supported",
@@ -226,6 +227,13 @@ private object Snapshot {
         "persist.sys.computilityV2.version"
     )
 
+    // 手机：只碰模糊开关，不写平板/性能等级参数，避免污染其他功能
+    val phoneProps = listOf(
+        "persist.sys.background_blur_supported"
+    )
+
+    fun propsFor(isTablet: Boolean): List<String> = if (isTablet) tabletProps else phoneProps
+
     fun init(ctx: Context) {
         prefs = ctx.getSharedPreferences("hyperadb_store", Context.MODE_PRIVATE)
     }
@@ -234,10 +242,10 @@ private object Snapshot {
 
     fun raw(): String? = prefs.getString(KEY, null)
 
-    fun take(onDone: (Boolean) -> Unit) {
+    fun take(isTablet: Boolean, onDone: (Boolean) -> Unit) {
         Thread {
             val sb = StringBuilder()
-            props.forEach { key ->
+            propsFor(isTablet).forEach { key ->
                 val v = Shell.prop(key)
                 sb.append(key).append("=").append(if (v.isEmpty()) EMPTY else v).append("\n")
             }
@@ -246,17 +254,25 @@ private object Snapshot {
         }.start()
     }
 
-    fun restore(onResult: (String) -> Unit) {
+    fun restore(isTablet: Boolean, onResult: (String) -> Unit) {
         Thread {
+            val allowed = propsFor(isTablet)
             val blob = prefs.getString(KEY, null)
             val cmds = StringBuilder()
             if (blob.isNullOrBlank()) {
-                props.forEach { cmds.append("setprop ").append(it).append(" 0\n") }
+                allowed.forEach {
+                    if (it == "persist.sys.background_blur_supported") {
+                        cmds.append("setprop ").append(it).append(" \"\"\n")
+                    } else {
+                        cmds.append("setprop ").append(it).append(" 0\n")
+                    }
+                }
             } else {
                 blob.lines().filter { it.contains("=") }.forEach { line ->
                     val key = line.substringBefore("=").trim()
                     val value = line.substringAfter("=").trim()
                     if (key.isEmpty()) return@forEach
+                    if (!allowed.contains(key)) return@forEach
                     if (value == EMPTY) {
                         cmds.append("setprop ").append(key).append(" 0\n")
                     } else {
@@ -458,11 +474,11 @@ private fun HyperAdbApp() {
                         rootOk = rootOk,
                         onRestore = {
                             requireRoot {
-                                runRestore { r -> result = r; FeatureState.refresh() }
+                                runRestore(isTablet) { r -> result = r; FeatureState.refresh() }
                             }
                         },
                         onSnapshot = {
-                            Snapshot.take { ok ->
+                            Snapshot.take(isTablet) { ok ->
                                 Logs.add("快照完成: $ok")
                                 result = RunResult(ok, if (ok) "快照已保存" else "快照失败", "当前属性值已记录，可用于恢复")
                             }
@@ -544,7 +560,7 @@ private fun HyperAdbApp() {
                 },
                 onRestore = {
                     result = null
-                    requireRoot { runRestore { r2 -> result = r2; FeatureState.refresh() } }
+                    requireRoot { runRestore(isTablet) { r2 -> result = r2; FeatureState.refresh() } }
                 },
                 onReboot = {
                     result = null
@@ -614,7 +630,7 @@ private fun runStep(tag: String, cmd: String, kind: Int, onResult: (RunResult) -
     }.start()
 }
 
-private fun runSequence(tag: String, steps: List<Step>, kind: Int, onResult: (RunResult) -> Unit) {
+private fun runSequence(tag: String, steps: List<Step>, kind: Int, isTablet: Boolean, onResult: (RunResult) -> Unit) {
     Thread {
         if (!Shell.isRoot()) {
             Handler(Looper.getMainLooper()).post {
@@ -631,12 +647,7 @@ private fun runSequence(tag: String, steps: List<Step>, kind: Int, onResult: (Ru
         }
         // 执行前快照（只保留首次原始快照，避免覆盖已改后的值）
         if (!Snapshot.hasSnapshot()) {
-            val sb = StringBuilder()
-            Snapshot.props.forEach { key ->
-                val v = Shell.prop(key)
-                sb.append(key).append("=").append(if (v.isEmpty()) Snapshot.EMPTY else v).append("\n")
-            }
-            Snapshot.take { }
+            Snapshot.take(isTablet) { }
         }
         val log = StringBuilder()
         var ok = true
@@ -662,12 +673,12 @@ private fun runSequence(tag: String, steps: List<Step>, kind: Int, onResult: (Ru
 
 private fun runFeature(kind: Int, isTablet: Boolean, onResult: (RunResult) -> Unit) {
     val steps = stepsFor(kind, isTablet)
-    runSequence(featureTitle(kind), steps, kind, onResult)
+    runSequence(featureTitle(kind), steps, kind, isTablet, onResult)
 }
 
-private fun runRestore(onResult: (RunResult) -> Unit) {
+private fun runRestore(isTablet: Boolean, onResult: (RunResult) -> Unit) {
     Logs.add("执行恢复（快照恢复）")
-    Snapshot.restore { text ->
+    Snapshot.restore(isTablet) { text ->
         Handler(Looper.getMainLooper()).post {
             onResult(RunResult(true, "恢复完成", text, 2))
         }
